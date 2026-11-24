@@ -48,7 +48,9 @@ async function get(f) {
 
 // Two models, picked from the list on the left:
 //   "folder/"   -> each file in the folder is a step (order and titles from its index.md if present, else by name)
-//   a file      -> .md: each "## " section is a step (text before the first "## " is step 1); other types: one step
+//   a file      -> .md: each "## " section is a step (text before the first "## " is step 1)
+//                  .java: each method is a step, split by the server (GET /split/); other types: one step
+// A step with `splice` is a part of its file: `start` is its offset, and Save writes it back at that offset.
 async function load() {
   const t = await (await fetch('/tree', { cache: 'no-store' })).text();
   const files = t.split('\n').filter(Boolean);
@@ -59,7 +61,7 @@ async function load() {
     if (!src) src = dirs.find(d => files.includes(d + 'index.md')) || files[0] || '';
     const opt = (v, label) => `<option value="${esc(v)}"${v === src ? ' selected' : ''}>${esc(label)}</option>`;
     $('#src').innerHTML = dirs.map(d => opt(d, d + '  [folder: each file = step]')).join('')
-      + files.filter(f => !f.includes('/') && base(f) !== 'index.md').map(f => opt(f, f + (f.endsWith('.md') ? '  [## = steps]' : ''))).join('');
+      + files.filter(f => !f.includes('/') && base(f) !== 'index.md').map(f => opt(f, f + (f.endsWith('.md') ? '  [## = steps]' : f.endsWith('.java') ? '  [methods = steps]' : ''))).join('');
   }
   let s;
   if (src.endsWith('/')) {
@@ -74,11 +76,20 @@ async function load() {
     const txt = src ? await get(src) : null;
     if (txt === null) s = [{ title: 'No file', file: '', text: 'Pick a file or folder in the list on the left.' }];
     else if (src.endsWith('.md')) { // single .md file: each "## " section is a step; text before the first "## " is step 1
-      s = strip(txt).split(/^(?=## )/m).filter(x => x.trim())
-        .map(x => ({ title: (x.match(/^#{1,2} (.*)/) || [, 'Intro'])[1], file: src, text: x, section: true }));
+      let pos = txt.length - strip(txt).length; // offset of each section in the file
+      s = [];
+      for (const x of strip(txt).split(/^(?=## )/m)) {
+        if (x.trim()) s.push({ title: (x.match(/^#{1,2} (.*)/) || [, 'Intro'])[1], file: src, text: x, splice: true, start: pos });
+        pos += x.length;
+      }
       // empty file (or front matter only): one empty step so it can be edited; save appends to the file
-      if (!s.length) s = [{ title: '(empty)', file: src, text: '', section: true, empty: true }];
-    } else s = [{ title: base(src), file: src, text: txt }];
+      if (!s.length) s = [{ title: '(empty)', file: src, text: '', splice: true, empty: true }];
+    } else {
+      // .java: one step per method. No methods, or source the server cannot scan: the whole file is one step.
+      const r = src.endsWith('.java') ? await fetch('/split/' + encodeURI(src), { cache: 'no-store' }) : null;
+      const parts = r && r.ok ? await r.json() : [];
+      s = parts.length ? parts.map(x => ({ ...x, file: src, splice: true })) : [{ title: base(src), file: src, text: txt }];
+    }
   }
   const n = JSON.stringify(s);
   if (n !== sig && !editing) { sig = n; steps = s; cur = Math.max(0, Math.min(cur, steps.length - 1)); render(); }
@@ -134,9 +145,9 @@ $('#edit').onclick = () => {
   $('#cancel').onclick = () => { editing = false; render(); };
   $('#save').onclick = async () => {
     let body = $('#ta').value;
-    if (s.section) { // step is one "## " section: splice it back into the full file
-      const full = await get(s.file), at = full === null ? -1 : s.empty ? full.length : full.indexOf(s.text);
-      if (at < 0) return alert('File changed on disk. Cancel and reload before editing.');
+    if (s.splice) { // step is a part of the file (a "## " section, a method): splice it back at its offset
+      const full = await get(s.file), at = full === null ? -1 : s.empty ? full.length : s.start;
+      if (at < 0 || full.slice(at, at + s.text.length) !== (s.empty ? '' : s.text)) return alert('File changed on disk. Cancel and reload before editing.');
       body = full.slice(0, at) + body + full.slice(at + s.text.length);
     }
     const r = await fetch('/files/' + encodeURI(s.file), { method: 'PUT', body });
