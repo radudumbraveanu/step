@@ -16,12 +16,14 @@
   button { padding: 4px 12px; cursor: pointer; }
   pre { background: #f4f4f4; padding: 10px; overflow: auto; }
   table { border-collapse: collapse; } td, th { border: 1px solid #ccc; padding: 4px 8px; }
+  .add { color: #1a7f37; } .del { color: #cf222e; } .hunk { color: #0a58ca; } .meta { font-weight: bold; }
   textarea { width: 100%; height: 60vh; font: 13px/1.4 monospace; }
 </style>
 <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
 </head>
 <body>
-<nav><b>File</b><select id="src" style="width:100%;margin:4px 0 12px"></select><b>Steps</b><ol id="list"></ol></nav>
+<nav><b>File</b><select id="src" style="width:100%;margin:4px 0 12px"></select>
+<div id="nwrap" style="display:none;margin:-4px 0 12px">Last <input id="n" type="number" min="1" max="1000" style="width:64px"> commits</div><b>Steps</b><ol id="list"></ol></nav>
 <main>
   <div id="head"></div>
   <div class="bar">
@@ -39,6 +41,8 @@ const esc = t => t.replace(/[&<>]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&g
 const strip = t => t.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n/, ''); // drop generated-by front matter
 const hp = new URLSearchParams(location.hash.slice(1));
 let steps = [], sig = '', cur = +hp.get('i') || 0, src = hp.get('src') || '', tree = '', editing = false;
+let n = +hp.get('n') || 0; // commits to show; 0 = server default (200, or the -c value)
+const hash = () => `src=${encodeURIComponent(src)}&i=${cur}` + (n ? `&n=${n}` : '');
 const base = n => n.split('/').pop();
 
 async function get(f) {
@@ -53,16 +57,23 @@ async function load() {
   const t = await (await fetch('/tree', { cache: 'no-store' })).text();
   const files = t.split('\n').filter(Boolean);
   if (src.includes('/') && base(src) === 'index.md') src = src.slice(0, -'index.md'.length); // old links: index.md = its folder
-  if (t !== tree && !editing) {
-    tree = t;
+  const gl = await fetch('/git/log' + (n ? '?n=' + n : ''), { cache: 'no-store' }); // 404 = not a git repo: hide the Commits entry
+  const commits = gl.ok ? (await gl.text()).split('\n').filter(Boolean).map(l => l.split('\t')) : null;
+  if (t + !!commits !== tree && !editing) {
+    tree = t + !!commits;
     const dirs = [...new Set(files.filter(f => f.includes('/')).map(f => f.slice(0, f.lastIndexOf('/') + 1)))];
     if (!src) src = dirs.find(d => files.includes(d + 'index.md')) || files[0] || '';
     const opt = (v, label) => `<option value="${esc(v)}"${v === src ? ' selected' : ''}>${esc(label)}</option>`;
-    $('#src').innerHTML = dirs.map(d => opt(d, d + '  [folder: each file = step]')).join('')
+    $('#src').innerHTML = (commits ? opt('git:', 'Commits  [git log: each commit = step]') : '') + dirs.map(d => opt(d, d + '  [folder: each file = step]')).join('')
       + files.filter(f => !f.includes('/') && base(f) !== 'index.md').map(f => opt(f, f + (f.endsWith('.md') ? '  [## = steps]' : ''))).join('');
   }
+  $('#nwrap').style.display = src === 'git:' ? '' : 'none';
+  if (document.activeElement !== $('#n')) $('#n').value = n || (commits ? commits.length : '');
   let s;
-  if (src.endsWith('/')) {
+  if (src === 'git:') { // each commit is a step; its diff is fetched when shown (see render)
+    s = (commits || []).map(c => ({ title: c[1] || c[0], file: '', sha: c[0], text: `${c[0]} · ${c[2]} · ${c[3]}` }));
+    if (!s.length) s = [{ title: 'No commits', file: '', text: 'This folder is not a git repo, or has no commits.' }];
+  } else if (src.endsWith('/')) {
     const idx = files.includes(src + 'index.md') ? await get(src + 'index.md') : null;
     const links = idx === null ? [] : [...strip(idx).matchAll(/\[([^\]]+)\]\(([^)]+)\)/g)];
     const list = idx === null
@@ -80,18 +91,25 @@ async function load() {
       if (!s.length) s = [{ title: '(empty)', file: src, text: '', section: true, empty: true }];
     } else s = [{ title: base(src), file: src, text: txt }];
   }
-  const n = JSON.stringify(s);
-  if (n !== sig && !editing) { sig = n; steps = s; cur = Math.max(0, Math.min(cur, steps.length - 1)); render(); }
+  const next = JSON.stringify(s);
+  if (next !== sig && !editing) { sig = next; steps = s; cur = Math.max(0, Math.min(cur, steps.length - 1)); render(); }
 }
 
-function pick(f) { src = f; cur = 0; sig = ''; location.hash = `src=${encodeURIComponent(f)}&i=0`; load(); }
+function pick(f) { src = f; cur = 0; sig = ''; location.hash = hash(); load(); }
 
 async function render() {
   const s = steps[cur];
   if (!s) return;
   $('#list').innerHTML = steps.map((x, i) => `<li class="${i === cur ? 'on' : ''}" data-i="${i}">${esc(x.title)}</li>`).join('');
-  $('#head').textContent = `${cur + 1}/${steps.length} · ${s.file}`;
+  $('#head').textContent = `${cur + 1}/${steps.length} · ${s.sha ? 'commit ' + s.sha : s.file}`;
   $('#edit').style.display = s.file ? '' : 'none';
+  if (s.sha) { // commit step: show the diff, colored; commits never change, so no re-fetch on polling
+    const r = await fetch('/git/show/' + s.sha, { cache: 'no-store' });
+    if (steps[cur] !== s) return; // user moved on while the diff loaded
+    const cls = l => /^(\+\+\+|---|diff |index )/.test(l) ? 'meta' : l[0] === '+' ? 'add' : l[0] === '-' ? 'del' : l.startsWith('@@') ? 'hunk' : '';
+    $('#body').innerHTML = '<pre>' + (await r.text()).split('\n').map(l => `<span class="${cls(l)}">${esc(l)}</span>`).join('\n') + '</pre>';
+    return;
+  }
   const py = s.file.endsWith('.py');
   const md = s.file.endsWith('.md') || !s.file;
   $('#body').innerHTML = md
@@ -113,10 +131,14 @@ async function render() {
 function go(i) {
   if (editing) return;
   cur = Math.max(0, Math.min(i, steps.length - 1));
-  location.hash = `src=${encodeURIComponent(src)}&i=${cur}`; render();
+  location.hash = hash(); render();
 }
 
 $('#src').onchange = e => pick(e.target.value);
+$('#n').onchange = e => { // value outside 1..1000 falls back to the server default
+  n = +e.target.value >= 1 && +e.target.value <= 1000 ? Math.floor(+e.target.value) : 0;
+  cur = 0; sig = ''; location.hash = hash(); load();
+};
 $('#prev').onclick = () => go(cur - 1);
 $('#next').onclick = () => go(cur + 1);
 $('#list').onclick = e => e.target.dataset.i && go(+e.target.dataset.i);

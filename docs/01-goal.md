@@ -12,6 +12,7 @@ Think about a problem in wizard-like steps: view a file (or a folder of files) o
 - One step at a time, with Prev/Next and a step list.
 - Two models: a single `.md` file (each `## ` section is a step), or a folder (each file is a step, optionally ordered by an `index.md`).
 - `.md` steps are rendered (tables, lists, Mermaid). `.py` steps show the code plus a Run button.
+- A third model: the git history of the served folder, each commit is a step showing its diff (read-only, needs `git`).
 - The view refreshes by itself when a file changes.
 
 ## Out of scope

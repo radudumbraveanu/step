@@ -34,6 +34,8 @@ flowchart LR
 | `GET /tree` | list of viewable files under the served folder (the File dropdown) |
 | `GET /files/<path>` | read a file under the served folder |
 | `PUT /files/<path>` | overwrite an existing file (Edit, Save) |
+| `GET /git/log` | last 200 commits (`step -c N`: last N; `?n=N`, 1 to 1000, overrides it) of the served folder's repo, one per line: short sha, subject, author, date (tab separated). 404 if not a repo |
+| `GET /git/show/<sha>` | `git show --stat -p` of one commit. `<sha>` must be 4-40 hex chars, anything else gets 404. Output cut at 200k chars |
 | `GET /run?file=x.py` | run a `.py` file from its own folder (10s timeout), return output |
 
 The served folder is the current directory by default, the folder given on the command line, or the notes directory with `-n` (`$STEP_NOTES`, default `~/notes`). `step -n NAME` first creates `<date>-<name>.md` (or a folder with `-d`) there if it does not exist, and opens the browser on it. Requests whose `Host` header is not `127.0.0.1:<port>` or `localhost:<port>` get 403 (DNS rebinding guard).

@@ -18,6 +18,7 @@ generated-by: AI, model claude-sonnet-5-5
 - Two models:
   - **Folder** (entries ending in `/`): each file in the folder is a step. If the folder has an `index.md` (`- [Title](file)` per step, links relative to the index), it sets the order and titles. Without one, files are listed by name.
   - The list shows a folder as one entry (a bundle), not its files. Only files directly in the served directory are listed individually.
+  - **Commits** (first entry, only inside a git repo): each commit is a step, newest first, showing its diff with added and removed lines colored. Read-only. Shows the last 200 commits; `step -c 5` opens on this entry with only the last 5. Under the File list, a "Last N commits" box (1 to 1000) changes the count in the page; the number is kept in the URL hash (`n=`). Switch between files and commits with the File list.
   - **Single file** (`.md`): each `## ` section is a step. Other file types are a single step.
 - Prev/Next buttons, the step list, or the left/right arrow keys change step. The step number is kept in the URL hash, so a reload stays on the same step.
 - `.md` files are rendered. Other files are shown as code, with a Run button for `.py`.

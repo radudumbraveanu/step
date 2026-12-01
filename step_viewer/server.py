@@ -6,6 +6,7 @@
     step -n                 steps = notes directory ($STEP_NOTES, default ~/notes)
     step -n NAME            new note file  <notes>/<date>-<name>.md, then open it
     step -n NAME -d         new note dir   <notes>/<date>-<name>/ (index.md + 01-goal.md), then open it
+    step -c 5               open on the last 5 commits of the repo in the current directory
     options: -p PORT (default: any free port), --no-open (do not start the browser)
 
 GET  /               viewer.html
@@ -13,6 +14,8 @@ GET  /tree           newline-separated list of viewable files under the folder
 GET  /files/<name>   read a file under the folder
 PUT  /files/<name>   overwrite an EXISTING file under the folder
 GET  /run?file=x.py  run a .py file under the folder, return stdout+stderr
+GET  /git/log        last 200 commits of the folder's repo: short sha, subject, author, date (tab separated)
+GET  /git/show/<sha> one commit: git show --stat -p (read-only; 404 if not a repo or unknown sha)
 shortcut: runs any .py and overwrites any listed file under the folder, no sandbox.
 Bound to 127.0.0.1 and requests with another Host header are refused; never expose it.
 """
@@ -32,6 +35,18 @@ SKIP = {"node_modules", "__pycache__", "venv", "target", "build", "dist"}
 EXTS = {".md", ".py", ".html", ".json", ".txt"}
 ROOT = pathlib.Path.cwd()  # set in main()
 HOSTS = set()  # allowed Host header values, set in main()
+COMMITS = 200  # how many commits /git/log returns, set by -c in main()
+
+
+def git(*args):
+    """Run git in ROOT without a shell. Returns stdout, or None if git is missing, it is not a repo, or it fails."""
+    try:
+        r = subprocess.run(["git", *args], cwd=ROOT, capture_output=True, text=True,
+                           encoding="utf-8", errors="replace", timeout=10)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    # shortcut: output cut at 200k chars, no paging; upgrade if huge commits matter
+    return r.stdout[:200_000] if r.returncode == 0 else None
 
 
 class Handler(http.server.BaseHTTPRequestHandler):
@@ -67,6 +82,16 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if u.path.startswith("/files/"):
             p = self.target(u.path[len("/files/"):])
             return self.reply(200, p.read_bytes()) if p else self.reply(404, "not found")
+        if u.path == "/git/log":
+            n = urllib.parse.parse_qs(u.query).get("n", [""])[0]  # ?n=5 overrides the default count
+            n = int(n) if n.isdigit() and 1 <= int(n) <= 1000 else COMMITS
+            out = git("log", "-n", str(n), "--format=%h%x09%s%x09%an%x09%ad", "--date=short")
+            return self.reply(200, out) if out is not None else self.reply(404, "not a git repo")
+        if u.path.startswith("/git/show/"):
+            sha = u.path[len("/git/show/"):]
+            # hex only: a leading "-" would otherwise reach git as an option
+            out = git("show", "--stat", "-p", "--no-color", sha) if re.fullmatch(r"[0-9a-f]{4,40}", sha) else None
+            return self.reply(200, out) if out is not None else self.reply(404, "no such commit")
         if u.path == "/run":
             name = urllib.parse.parse_qs(u.query).get("file", [""])[0]
             p = self.target(name)
@@ -111,17 +136,23 @@ def new_note(notes, name, as_dir):
 
 
 def main():
-    global ROOT
+    global ROOT, COMMITS
     ap = argparse.ArgumentParser(prog="step", description="View a folder or a markdown file one step at a time.")
     ap.add_argument("dir", nargs="?", help="folder to view (default: current directory)")
     ap.add_argument("-n", "--notes", nargs="?", const="", metavar="NAME",
                     help="use the notes directory; with NAME, create that note first")
     ap.add_argument("-d", "--dir-note", action="store_true", help="with -n NAME: create a folder instead of a file")
+    ap.add_argument("-c", "--commits", type=int, metavar="N",
+                    help="open on the last N commits of the folder's git repo")
     ap.add_argument("-p", "--port", type=int, default=0, help="port (default: any free port)")
     ap.add_argument("--no-open", action="store_true", help="do not open the browser")
     a = ap.parse_args()
     if a.dir_note and not a.notes:
         ap.error("-d needs -n NAME")
+    if a.commits is not None and a.commits < 1:
+        ap.error("-c needs a number of 1 or more")
+    if a.commits and a.notes:
+        ap.error("-c and -n cannot be combined")
 
     if a.dir:
         ROOT = pathlib.Path(a.dir)
@@ -134,6 +165,8 @@ def main():
         ap.error(f"not a folder: {ROOT}")
 
     start = new_note(ROOT, a.notes, a.dir_note) if a.notes else ""
+    if a.commits:
+        COMMITS, start = a.commits, "git:"
     srv = http.server.ThreadingHTTPServer(("127.0.0.1", a.port), Handler)
     port = srv.server_address[1]
     HOSTS.update({f"127.0.0.1:{port}", f"localhost:{port}"})

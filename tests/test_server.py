@@ -7,6 +7,8 @@ import datetime
 import http.client
 import http.server
 import pathlib
+import shutil
+import subprocess
 import tempfile
 import threading
 import unittest
@@ -92,6 +94,40 @@ class ServerGuardTest(unittest.TestCase):
         self.assertEqual(self.request("PUT", "/files/../secret.txt", body=b"x")[0], 404)
         self.assertEqual(self.request("PUT", "/files/01.md", body=b"# changed\n"), (200, "saved"))
         self.assertEqual(self.request("GET", "/files/01.md"), (200, "# changed\n"))
+
+    def test_git_endpoints_outside_a_repo_give_404(self):
+        self.assertEqual(self.request("GET", "/git/log")[0], 404)
+        self.assertEqual(self.request("GET", "/git/show/abcd1234")[0], 404)
+
+    @unittest.skipUnless(shutil.which("git"), "git not installed")
+    def test_git_log_and_show(self):
+        def run(*a):
+            subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", *a], cwd=server.ROOT, check=True, capture_output=True)
+        run("init")
+        run("add", ".")
+        run("commit", "-m", "first step")
+        status, log = self.request("GET", "/git/log")
+        self.assertEqual(status, 200)
+        sha, subject, author, _date = log.strip().split("\t")
+        self.assertEqual((subject, author), ("first step", "t"))
+        status, diff = self.request("GET", f"/git/show/{sha}")
+        self.assertEqual(status, 200)
+        self.assertIn("+# inside", diff)
+        (server.ROOT / "02.md").write_text("two\n", encoding="utf-8")
+        run("add", ".")
+        run("commit", "-m", "second step")
+        self.assertEqual(len(self.request("GET", "/git/log")[1].strip().split("\n")), 2)
+        self.addCleanup(setattr, server, "COMMITS", server.COMMITS)
+        server.COMMITS = 1  # what `step -c 1` sets
+        self.assertIn("second step", self.request("GET", "/git/log")[1])
+        self.assertEqual(len(self.request("GET", "/git/log")[1].strip().split("\n")), 1)
+        for q, rows in (("?n=2", 2), ("?n=0", 1), ("?n=x", 1), ("?n=-1", 1), ("?n=99999", 1)):  # page's "Last N commits" box
+            with self.subTest(q=q):
+                self.assertEqual(len(self.request("GET", "/git/log" + q)[1].strip().split("\n")), rows)
+        # non-hex or option-like input never reaches git
+        for bad in ("--help", "-p", "HEAD", "zzzz", "abc"):
+            with self.subTest(sha=bad):
+                self.assertEqual(self.request("GET", f"/git/show/{bad}")[0], 404)
 
 
 if __name__ == "__main__":

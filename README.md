@@ -43,6 +43,7 @@ Without installing: run `python -m step_viewer.server [args]` from this folder.
 ```
 step                    # steps = current directory
 step ~/some/dir         # steps = that directory
+step -c 5               # open on the last 5 commits of the git repo in the current directory
 step -n                 # steps = notes directory ($STEP_NOTES, default ~/notes)
 step -n cache-idea      # new note ~/notes/2026-11-21-cache-idea.md, then open it
 step -n cache-idea -d   # new note folder ~/notes/2026-11-21-cache-idea/ (index.md + 01-goal.md)
