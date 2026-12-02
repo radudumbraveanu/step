@@ -39,10 +39,11 @@ Every source is a tree of nodes, and the zoom level (the `-` and `+` buttons or 
 |---|---|
 | Commits | Commit, File, Hunk (files and hunks come from `git show`, fetched when first needed, cached by sha) |
 | Single `.md` | Section (`## `), Subsection (`### `) |
-| Folder | File, Section (`## ` of `.md` files) |
+| Folder | File, then Section (`## ` of `.md` files) or Method (`.java` files) |
+| Single `.java` | File, Method (methods from `GET /split/`; opens on Method) |
 | Other file | File |
 
-The levels are fixed per source, not configurable. Edit works on `.md` sections and files; commit, file and hunk steps are read-only.
+The levels are fixed per source, not configurable. Edit works on `.md` sections, Java methods and files; commit, file and hunk steps are read-only.
 
 ## Requirements
 
@@ -55,8 +56,6 @@ The levels are fixed per source, not configurable. Edit works on `.md` sections 
 - Zooming to Hunk fetches every listed commit's diff at once (up to the commit count); keep the count small on big repos.
 - A `###` or `##` line inside a fenced code block splits a section.
 - The `/git/*` endpoints have unit tests.
-- On Windows, `test_reads_file_inside_folder` fails (the test writes `\r\n`, expects `\n`). It failed before the Commits change.
-
 - `viewer.html` was never opened in a browser. Rendering, Mermaid, polling and the Edit button are untested. Only `server.py` was tested, with curl and the unit tests in `tests/` (the `/run` endpoint, `/tree` and the CLI argument parsing have no unit tests): install into a venv, `step -n` file and `-d` folder creation, `/tree`, `/files`, Host check (403), `-d` without `-n` (error). The browser start (`webbrowser.open`) and Windows were not tested.
 - `step` collides with the KDE `step` package (physics simulator) and the smallstep CLI `step` if either is installed.
 - Behaviour with very large files or many steps.

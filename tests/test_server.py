@@ -52,8 +52,8 @@ class ServerGuardTest(unittest.TestCase):
         (outer / "secret.txt").write_text("outside", encoding="utf-8")
         root = outer / "steps"
         root.mkdir()
-        (root / "01.md").write_text("# inside\n", encoding="utf-8")
-        (root / "Foo.java").write_text("class Foo {\n  void a() {}\n}\n", encoding="utf-8")
+        (root / "01.md").write_text("# inside\n", encoding="utf-8", newline="\n")  # no CRLF on Windows: bytes are compared
+        (root / "Foo.java").write_text("class Foo {\n  void a() {}\n}\n", encoding="utf-8", newline="\n")
         (outer / "Secret.java").write_text("class Secret { void s() {} }\n", encoding="utf-8")
 
         old_root, old_hosts = server.ROOT, set(server.HOSTS)
@@ -124,26 +124,6 @@ class ServerGuardTest(unittest.TestCase):
         (server.ROOT / "Bad.java").write_bytes(b"class Bad { void a() {} } \xff")
         self.assertEqual(self.request("GET", "/split/Bad.java"), (200, "[]"))
 
-
-class LocateTest(unittest.TestCase):
-    def setUp(self):
-        tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(tmp.cleanup)
-        self.root = pathlib.Path(tmp.name).resolve()
-        (self.root / "src").mkdir()
-        (self.root / "src" / "Foo.java").write_text("class Foo {}", encoding="utf-8")
-        (self.root / "src" / "a.bin").write_bytes(b"\x00")
-
-    def test_folder_is_the_served_folder(self):
-        self.assertEqual(server.locate(str(self.root / "src")), (self.root / "src", ""))
-
-    def test_file_serves_its_parent_and_opens_the_file(self):
-        self.assertEqual(server.locate(str(self.root / "src" / "Foo.java")), (self.root / "src", "Foo.java"))
-
-    def test_file_that_cannot_be_viewed_is_an_error(self):
-        with self.assertRaises(ValueError):
-            server.locate(str(self.root / "src" / "a.bin"))
-
     def test_git_endpoints_outside_a_repo_give_404(self):
         self.assertEqual(self.request("GET", "/git/log")[0], 404)
         self.assertEqual(self.request("GET", "/git/show/abcd1234")[0], 404)
@@ -177,6 +157,26 @@ class LocateTest(unittest.TestCase):
         for bad in ("--help", "-p", "HEAD", "zzzz", "abc"):
             with self.subTest(sha=bad):
                 self.assertEqual(self.request("GET", f"/git/show/{bad}")[0], 404)
+
+
+class LocateTest(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = pathlib.Path(tmp.name).resolve()
+        (self.root / "src").mkdir()
+        (self.root / "src" / "Foo.java").write_text("class Foo {}", encoding="utf-8")
+        (self.root / "src" / "a.bin").write_bytes(b"\x00")
+
+    def test_folder_is_the_served_folder(self):
+        self.assertEqual(server.locate(str(self.root / "src")), (self.root / "src", ""))
+
+    def test_file_serves_its_parent_and_opens_the_file(self):
+        self.assertEqual(server.locate(str(self.root / "src" / "Foo.java")), (self.root / "src", "Foo.java"))
+
+    def test_file_that_cannot_be_viewed_is_an_error(self):
+        with self.assertRaises(ValueError):
+            server.locate(str(self.root / "src" / "a.bin"))
 
 
 if __name__ == "__main__":

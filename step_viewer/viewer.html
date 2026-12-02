@@ -57,8 +57,8 @@ const strip = t => t.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n/, ''); // drop gene
 const hp = new URLSearchParams(location.hash.slice(1));
 let steps = [], sig = '', cur = +hp.get('i') || 0, src = hp.get('src') || '', tree = '', editing = false;
 let n = +hp.get('n') || 0; // commits to show; 0 = server default (200, or the -c value)
-let z = +hp.get('z') || 0, levels = ['Step']; // zoom: depth of the tree whose nodes are the steps; levels = its names
-const hash = () => `src=${encodeURIComponent(src)}&i=${cur}` + (n ? `&n=${n}` : '') + (z ? `&z=${z}` : '');
+let z = hp.has('z') ? +hp.get('z') || 0 : null, levels = ['Step']; // zoom: depth of the tree whose nodes are the steps; levels = its names
+const hash = () => `src=${encodeURIComponent(src)}&i=${cur}` + (n ? `&n=${n}` : '') + (z === null ? '' : `&z=${z}`);
 const base = n => n.split('/').pop();
 
 async function get(f) {
@@ -66,7 +66,8 @@ async function get(f) {
   return r.ok ? r.text() : null;
 }
 
-// Two models, picked from the list on the left:
+// Sources, picked from the list on the left (each one a tree, see Zoom below):
+//   "git:"      -> commits, then files, then hunks
 //   "folder/"   -> each file in the folder is a step (order and titles from its index.md if present, else by name)
 //   a file      -> .md: each "## " section is a step (text before the first "## " is step 1)
 //                  .java: each method is a step, split by the server (GET /split/); other types: one step
@@ -82,10 +83,8 @@ async function load() {
     const dirs = [...new Set(files.filter(f => f.includes('/')).map(f => f.slice(0, f.lastIndexOf('/') + 1)))];
     if (!src) src = dirs.find(d => files.includes(d + 'index.md')) || files[0] || '';
     const opt = (v, label) => `<option value="${esc(v)}"${v === src ? ' selected' : ''}>${esc(label)}</option>`;
-    $('#src').innerHTML = dirs.map(d => opt(d, d + '  [folder: each file = step]')).join('')
-      + files.filter(f => !f.includes('/') && base(f) !== 'index.md').map(f => opt(f, f + (f.endsWith('.md') ? '  [## = steps]' : f.endsWith('.java') ? '  [methods = steps]' : ''))).join('');
     $('#src').innerHTML = (commits ? opt('git:', 'Commits  [git log: each commit = step]') : '') + dirs.map(d => opt(d, d + '  [folder: each file = step]')).join('')
-      + files.filter(f => !f.includes('/') && base(f) !== 'index.md').map(f => opt(f, f + (f.endsWith('.md') ? '  [## = steps]' : ''))).join('');
+      + files.filter(f => !f.includes('/') && base(f) !== 'index.md').map(f => opt(f, f + (f.endsWith('.md') ? '  [## = steps]' : f.endsWith('.java') ? '  [methods = steps]' : ''))).join('');
   }
   $('#nwrap').style.display = src === 'git:' ? '' : 'none';
   if (document.activeElement !== $('#n')) $('#n').value = n || (commits ? commits.length : '');
@@ -104,41 +103,40 @@ async function load() {
       : links.map(m => ({ title: m[1], file: decodeURIComponent(new URL(m[2], 'http://h/' + encodeURI(src)).pathname.slice(1)) }));
     nodes = await Promise.all(list.map(async x => {
       const text = (await get(x.file)) ?? '*missing file*', k = x.file.endsWith('.md') ? sections(x.file, text, x.file) : [];
-      return { id: x.file, title: x.title, file: x.file, text, crumb: x.file, kids: k.length > 1 ? k : [] };
+      return { id: x.file, title: x.title, file: x.file, text, crumb: x.file, kids: k.length > 1 ? k : await methods(x.file) };
     }));
+    const java = nodes.some(x => x.file.endsWith('.java') && x.kids.length), md = nodes.some(x => x.file.endsWith('.md') && x.kids.length);
+    if (java) levels = ['File', md ? 'Section / Method' : 'Method'];
     if (!nodes.length) nodes = none('Empty folder', 'No files in this folder.');
   } else {
     levels = ['File'];
     const txt = src ? await get(src) : null;
     if (txt === null) nodes = none('No file', 'Pick a file or folder in the list on the left.');
     else if (src.endsWith('.md')) { // single .md file: each "## " section is a step; text before the first "## " is step 1
-      let pos = txt.length - strip(txt).length; // offset of each section in the file
-      s = [];
-      for (const x of strip(txt).split(/^(?=## )/m)) {
-        if (x.trim()) s.push({ title: (x.match(/^#{1,2} (.*)/) || [, 'Intro'])[1], file: src, text: x, splice: true, start: pos });
-        pos += x.length;
-      }
       levels = ['Section', 'Subsection'];
       nodes = sections(src, txt, src);
       // empty file (or front matter only): one empty step so it can be edited; save appends to the file
-      if (!s.length) s = [{ title: '(empty)', file: src, text: '', splice: true, empty: true }];
+      if (!nodes.length) nodes = [{ id: src + '/s0', title: '(empty)', file: src, text: '', splice: true, empty: true, crumb: src }];
     } else {
       // .java: one step per method. No methods, or source the server cannot scan: the whole file is one step.
-      const r = src.endsWith('.java') ? await fetch('/split/' + encodeURI(src), { cache: 'no-store' }) : null;
-      const parts = r && r.ok ? await r.json() : [];
-      s = parts.length ? parts.map(x => ({ ...x, file: src, splice: true })) : [{ title: base(src), file: src, text: txt }];
+      const kids = await methods(src);
+      const whole = { id: src, title: base(src), file: src, text: txt, crumb: src };
+      if (kids.length) { // zoomed out: the whole file; zoomed in (default): its methods
+        levels = ['File', 'Method'];
+        z ??= 1;
+        whole.kids = kids;
+      }
+      nodes = [whole];
     }
-      if (!nodes.length) nodes = [{ id: src + '/s0', title: '(empty)', file: src, text: '', section: true, empty: true, crumb: src }];
-    } else nodes = [{ id: src, title: base(src), file: src, text: txt, crumb: src }];
   }
-  z = Math.min(z, levels.length - 1);
+  z = Math.min(z ?? 0, levels.length - 1);
   zoomUi();
   const s = await expand(nodes, z);
   const next = JSON.stringify(s);
   if (next !== sig && !editing) { sig = next; steps = s; cur = Math.max(0, Math.min(cur, steps.length - 1)); render(); }
 }
 
-function pick(f) { src = f; cur = 0; z = 0; sig = ''; location.hash = hash(); load(); }
+function pick(f) { src = f; cur = 0; z = null; sig = ''; location.hash = hash(); load(); }
 
 const ln = (cls, o, n, l) => `<div class="ln ${cls}"><i>${o}</i><i>${n}</i><code>${esc(l.slice(1)) || ' '}</code></div>`;
 
@@ -209,14 +207,21 @@ async function expand(nodes, d) {
   return out.flat();
 }
 // shortcut: a "### " line inside a fenced code block also splits; upgrade if that bites
-const split = (t, h) => t.split(new RegExp(`^(?=${h} )`, 'm')).filter(x => x.trim());
+// non-blank parts of t, cut before each `h ` line, with their offset in the file (t itself starts at offset `at`)
+const split = (t, h, at) => t.split(new RegExp(`^(?=${h} )`, 'm')).map(x => ({ x, start: (at += x.length) - x.length })).filter(p => p.x.trim());
 const heading = (x, d) => (x.match(/^#{1,3} (.*)/) || [, d])[1];
 function sections(file, text, id) { // "## " sections of a .md text; a section with several "### " parts gets them as kids
-  return split(strip(text), '##').map((x, i) => {
-    const subs = split(x, '###');
-    return { id: `${id}/s${i}`, title: heading(x, 'Intro'), file, text: x, section: true, crumb: file,
-      kids: subs.length > 1 ? subs.map((y, j) => ({ id: `${id}/s${i}/${j}`, title: heading(y, 'Intro'), file, text: y, section: true, crumb: `${file} › ${heading(y, 'Intro')}` })) : [] };
+  const body = strip(text);
+  return split(body, '##', text.length - body.length).map(({ x, start }, i) => {
+    const subs = split(x, '###', start);
+    return { id: `${id}/s${i}`, title: heading(x, 'Intro'), file, text: x, splice: true, start, crumb: file,
+      kids: subs.length > 1 ? subs.map(({ x: y, start }, j) => ({ id: `${id}/s${i}/${j}`, title: heading(y, 'Intro'), file, text: y, splice: true, start, crumb: `${file} › ${heading(y, 'Intro')}` })) : [] };
   });
+}
+async function methods(file) { // .java: one node per method, split by the server; [] for other files or if it cannot be split
+  if (!file.endsWith('.java')) return [];
+  const r = await fetch('/split/' + encodeURI(file), { cache: 'no-store' });
+  return (r.ok ? await r.json() : []).map((x, i) => ({ ...x, id: `${file}/m${i}`, file, crumb: file, splice: true }));
 }
 function zoomUi() {
   $('#zoom').style.display = levels.length > 1 ? 'flex' : 'none';

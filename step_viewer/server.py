@@ -52,6 +52,7 @@ def git(*args):
     # shortcut: output cut at 200k chars, no paging; upgrade if huge commits matter
     return r.stdout[:200_000] if r.returncode == 0 else None
 
+
 # --- Java splitting: one step per method (see docs/adr/0001-split-java-on-the-server.md) ---
 
 _ANNOTATION = re.compile(r"@\s*[A-Za-z_$][\w$.]*")
@@ -409,12 +410,9 @@ def locate(arg):
 
 
 def main():
-    global ROOT
+    global ROOT, COMMITS
     ap = argparse.ArgumentParser(prog="step", description="View a folder, a markdown file or a Java file one step at a time.")
     ap.add_argument("dir", nargs="?", help="folder to view (default: current directory), or a file to open")
-    global ROOT, COMMITS
-    ap = argparse.ArgumentParser(prog="step", description="View a folder or a markdown file one step at a time.")
-    ap.add_argument("dir", nargs="?", help="folder to view (default: current directory)")
     ap.add_argument("-n", "--notes", nargs="?", const="", metavar="NAME",
                     help="use the notes directory; with NAME, create that note first")
     ap.add_argument("-d", "--dir-note", action="store_true", help="with -n NAME: create a folder instead of a file")
@@ -447,7 +445,6 @@ def main():
         ap.error(f"not a folder: {ROOT}")
 
     start = new_note(ROOT, a.notes, a.dir_note) if a.notes else first
-    start = new_note(ROOT, a.notes, a.dir_note) if a.notes else ""
     if a.commits:
         COMMITS, start = a.commits, "git:"
     srv = http.server.ThreadingHTTPServer(("127.0.0.1", a.port), Handler)
