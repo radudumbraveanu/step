@@ -16,7 +16,21 @@
   button { padding: 4px 12px; cursor: pointer; }
   pre { background: #f4f4f4; padding: 10px; overflow: auto; }
   table { border-collapse: collapse; } td, th { border: 1px solid #ccc; padding: 4px 8px; }
-  .add { color: #1a7f37; } .del { color: #cf222e; } .hunk { color: #0a58ca; } .meta { font-weight: bold; }
+  .ch h2 { margin: 0 0 4px; font-size: 20px; } .ch .sub { color: #666; font-size: 13px; margin-bottom: 4px; }
+  .ch .body { white-space: pre-wrap; color: #444; margin: 8px 0; } .ch .tot { color: #666; margin: 8px 0 16px; }
+  .card { border: 1px solid #ddd; border-radius: 6px; margin: 0 0 14px; overflow: hidden; }
+  .card summary { cursor: pointer; padding: 8px 12px; background: #f6f8fa; display: flex; gap: 12px; align-items: center; }
+  .card summary b { flex: 1; font: 600 13px monospace; word-break: break-all; }
+  .p { color: #1a7f37; } .m { color: #cf222e; } .tag { color: #666; font-size: 12px; }
+  .bar2 { display: flex; width: 60px; height: 8px; background: #ddd; border-radius: 2px; overflow: hidden; }
+  .bar2 span:first-child { background: #2da44e; } .bar2 span:last-child { background: #cf222e; }
+  .diff { font: 12px/1.5 monospace; overflow: auto; }
+  .ln { display: grid; grid-template-columns: 44px 44px 1fr; width: max-content; min-width: 100%; }
+  .ln i { color: #999; text-align: right; padding-right: 8px; font-style: normal; user-select: none; }
+  .ln code { white-space: pre; padding-left: 6px; }
+  .ln.add { background: #e6ffec; } .ln.del { background: #ffebe9; } .ln.ctx code { color: #666; }
+  .ln.hunk { background: #f0f6ff; color: #0a58ca; }
+  #zoom { margin-left: auto; display: none; gap: 6px; align-items: center; } #zl { min-width: 90px; text-align: center; font-size: 13px; }
   textarea { width: 100%; height: 60vh; font: 13px/1.4 monospace; }
 </style>
 <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
@@ -29,6 +43,7 @@
   <div class="bar">
     <button id="prev">&larr; Prev</button><button id="next">Next &rarr;</button>
     <button id="edit">Edit</button>
+    <span id="zoom"><button id="zo" title="Less detail ( - )">&minus;</button><span id="zl"></span><button id="zi" title="More detail ( + )">+</button></span>
   </div>
   <div id="body"></div>
 </main>
@@ -42,7 +57,8 @@ const strip = t => t.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n/, ''); // drop gene
 const hp = new URLSearchParams(location.hash.slice(1));
 let steps = [], sig = '', cur = +hp.get('i') || 0, src = hp.get('src') || '', tree = '', editing = false;
 let n = +hp.get('n') || 0; // commits to show; 0 = server default (200, or the -c value)
-const hash = () => `src=${encodeURIComponent(src)}&i=${cur}` + (n ? `&n=${n}` : '');
+let z = +hp.get('z') || 0, levels = ['Step']; // zoom: depth of the tree whose nodes are the steps; levels = its names
+const hash = () => `src=${encodeURIComponent(src)}&i=${cur}` + (n ? `&n=${n}` : '') + (z ? `&z=${z}` : '');
 const base = n => n.split('/').pop();
 
 async function get(f) {
@@ -69,45 +85,146 @@ async function load() {
   }
   $('#nwrap').style.display = src === 'git:' ? '' : 'none';
   if (document.activeElement !== $('#n')) $('#n').value = n || (commits ? commits.length : '');
-  let s;
-  if (src === 'git:') { // each commit is a step; its diff is fetched when shown (see render)
-    s = (commits || []).map(c => ({ title: c[1] || c[0], file: '', sha: c[0], text: `${c[0]} · ${c[2]} · ${c[3]}` }));
-    if (!s.length) s = [{ title: 'No commits', file: '', text: 'This folder is not a git repo, or has no commits.' }];
+  const none = (title, text) => [{ id: 'none', title, file: '', text }];
+  let nodes;
+  if (src === 'git:') { // each commit is a step; files and hunks are its kids
+    levels = ['Commit', 'File', 'Hunk'];
+    nodes = (commits || []).map(c => ({ id: c[0], title: c[1] || c[0], file: '', sha: c[0], crumb: `commit ${c[0]}` }));
+    if (!nodes.length) nodes = none('No commits', 'This folder is not a git repo, or has no commits.');
   } else if (src.endsWith('/')) {
+    levels = ['File', 'Section'];
     const idx = files.includes(src + 'index.md') ? await get(src + 'index.md') : null;
     const links = idx === null ? [] : [...strip(idx).matchAll(/\[([^\]]+)\]\(([^)]+)\)/g)];
     const list = idx === null
       ? files.filter(f => f.startsWith(src) && !f.slice(src.length).includes('/')).map(f => ({ title: base(f), file: f }))
       : links.map(m => ({ title: m[1], file: decodeURIComponent(new URL(m[2], 'http://h/' + encodeURI(src)).pathname.slice(1)) }));
-    s = await Promise.all(list.map(async x => ({ ...x, text: (await get(x.file)) ?? '*missing file*' })));
-    if (!s.length) s = [{ title: 'Empty folder', file: '', text: 'No files in this folder.' }];
+    nodes = await Promise.all(list.map(async x => {
+      const text = (await get(x.file)) ?? '*missing file*', k = x.file.endsWith('.md') ? sections(x.file, text, x.file) : [];
+      return { id: x.file, title: x.title, file: x.file, text, crumb: x.file, kids: k.length > 1 ? k : [] };
+    }));
+    if (!nodes.length) nodes = none('Empty folder', 'No files in this folder.');
   } else {
+    levels = ['File'];
     const txt = src ? await get(src) : null;
-    if (txt === null) s = [{ title: 'No file', file: '', text: 'Pick a file or folder in the list on the left.' }];
+    if (txt === null) nodes = none('No file', 'Pick a file or folder in the list on the left.');
     else if (src.endsWith('.md')) { // single .md file: each "## " section is a step; text before the first "## " is step 1
-      s = strip(txt).split(/^(?=## )/m).filter(x => x.trim())
-        .map(x => ({ title: (x.match(/^#{1,2} (.*)/) || [, 'Intro'])[1], file: src, text: x, section: true }));
+      levels = ['Section', 'Subsection'];
+      nodes = sections(src, txt, src);
       // empty file (or front matter only): one empty step so it can be edited; save appends to the file
-      if (!s.length) s = [{ title: '(empty)', file: src, text: '', section: true, empty: true }];
-    } else s = [{ title: base(src), file: src, text: txt }];
+      if (!nodes.length) nodes = [{ id: src + '/s0', title: '(empty)', file: src, text: '', section: true, empty: true, crumb: src }];
+    } else nodes = [{ id: src, title: base(src), file: src, text: txt, crumb: src }];
   }
+  z = Math.min(z, levels.length - 1);
+  zoomUi();
+  const s = await expand(nodes, z);
   const next = JSON.stringify(s);
   if (next !== sig && !editing) { sig = next; steps = s; cur = Math.max(0, Math.min(cur, steps.length - 1)); render(); }
 }
 
-function pick(f) { src = f; cur = 0; sig = ''; location.hash = hash(); load(); }
+function pick(f) { src = f; cur = 0; z = 0; sig = ''; location.hash = hash(); load(); }
+
+const ln = (cls, o, n, l) => `<div class="ln ${cls}"><i>${o}</i><i>${n}</i><code>${esc(l.slice(1)) || ' '}</code></div>`;
+
+// `git show --stat -p` text -> {title, body, author, date, files: [{name, tag, hunks: [{title, rows, a, d}]}], raw}
+function parseCommit(text) {
+  const parts = text.split(/^(?=diff --git )/m), head = parts.shift();
+  const field = k => (head.match(new RegExp('^' + k + ': *(.*)', 'm')) || [, ''])[1];
+  const msg = head.split('\n').filter(l => l.startsWith('    ')).map(l => l.slice(4)).join('\n').trim().split('\n');
+  const files = parts.map(p => {
+    const lines = p.split('\n'), m = lines[0].match(/^diff --git a\/(.*) b\/(.*)$/), hunks = [];
+    let o = 0, n = 0, tag = '', h = null;
+    for (const l of lines.slice(1)) {
+      if (l.startsWith('@@')) {
+        [o, n] = (l.match(/^@@ -(\d+)(?:,\d+)? \+(\d+)/) || [0, 0, 0]).slice(1).map(Number);
+        const c = (l.match(/^@@ .*? @@ ?(.*)$/) || [, ''])[1];
+        h = { title: `line ${n}` + (c ? ' · ' + c : ''), rows: `<div class="ln hunk"><i></i><i></i><code>${esc(l)}</code></div>`, a: 0, d: 0 };
+        hunks.push(h);
+      } else if (!h) { // file header lines before the first hunk
+        if (l.startsWith('new file')) tag = 'new';
+        else if (l.startsWith('deleted file')) tag = 'deleted';
+        else if (l.startsWith('rename from')) tag = 'renamed';
+        else if (l.startsWith('Binary files')) tag = 'binary';
+      } else if (l[0] === '+') { h.a++; h.rows += ln('add', '', n++, l); }
+      else if (l[0] === '-') { h.d++; h.rows += ln('del', o++, '', l); }
+      else if (l[0] === ' ') h.rows += ln('ctx', o++, n++, l);
+    }
+    return { name: m ? (m[1] === m[2] ? m[2] : `${m[1]} → ${m[2]}`) : lines[0], tag, hunks };
+  });
+  return { title: msg[0] || '(no message)', body: msg.slice(1).join('\n').trim(), author: field('Author').replace(/\s*<.*>/, ''), date: field('Date'), files, raw: text };
+}
+
+// one file as a card; fm = {name, tag}; hunks = the hunks to show
+function cardHtml(fm, hunks) {
+  const a = hunks.reduce((s, h) => s + h.a, 0), d = hunks.reduce((s, h) => s + h.d, 0), w = a + d ? Math.round(100 * a / (a + d)) : 0;
+  return `<details class="card"${a + d > 400 ? '' : ' open'}><summary><b>${esc(fm.name)}</b>`
+    + (fm.tag ? `<span class="tag">${fm.tag}</span>` : '')
+    + `<span class="p">+${a}</span><span class="m">−${d}</span>`
+    + `<span class="bar2"><span style="width:${w}%"></span><span style="width:${a + d ? 100 - w : 0}%"></span></span></summary>`
+    + `<div class="diff">${hunks.map(h => h.rows).join('')}</div></details>`;
+}
+
+// Anything unexpected (merge commits, no files) falls back to plain text.
+function commitHtml(p) {
+  if (!p.files.length) return `<pre>${esc(p.raw)}</pre>`;
+  const sum = k => p.files.reduce((s, f) => s + f.hunks.reduce((t, h) => t + h[k], 0), 0);
+  return `<div class="ch"><h2>${esc(p.title)}</h2><div class="sub">${esc(p.author)} · ${esc(p.date)}</div>`
+    + (p.body ? `<div class="body">${esc(p.body)}</div>` : '')
+    + `<div class="tot">${p.files.length} file${p.files.length > 1 ? 's' : ''} <span class="p">+${sum('a')}</span> <span class="m">−${sum('d')}</span></div></div>`
+    + p.files.map(f => cardHtml(f, f.hunks)).join('');
+}
+
+// Zoom: every source is a tree of nodes {id, title, file, text, crumb, kids}; the zoom level z is the depth whose nodes are the steps.
+// A node without kids stays a step at deeper levels. Git kids (files, hunks) are built from `git show` when first needed.
+const shows = {}; // sha -> parsed commit (commits never change)
+const gitShow = sha => shows[sha] ??= fetch('/git/show/' + sha, { cache: 'no-store' }).then(async r => parseCommit(r.ok ? await r.text() : 'commit not available'));
+async function kidsOf(nd) {
+  if (nd.kids) return nd.kids;
+  if (!nd.sha || nd.kind) return [];
+  const p = await gitShow(nd.sha), ctx = `${p.title} · ${nd.sha}`;
+  return p.files.map((f, i) => {
+    const id = `${nd.sha}/${i}`, fm = { name: f.name, tag: f.tag }, crumb = `${nd.crumb} › ${f.name}`;
+    return { id, title: f.name, file: '', sha: nd.sha, kind: 'file', fm, ctx, hunks: f.hunks, crumb,
+      kids: f.hunks.map((h, j) => ({ id: `${id}/${j}`, title: h.title, file: '', sha: nd.sha, kind: 'hunk', fm, ctx, hunks: [h], crumb: `${crumb} › ${h.title}` })) };
+  });
+}
+async function expand(nodes, d) {
+  const out = await Promise.all(nodes.map(async nd => { const k = d ? await kidsOf(nd) : []; return k.length ? expand(k, d - 1) : [nd]; }));
+  return out.flat();
+}
+// shortcut: a "### " line inside a fenced code block also splits; upgrade if that bites
+const split = (t, h) => t.split(new RegExp(`^(?=${h} )`, 'm')).filter(x => x.trim());
+const heading = (x, d) => (x.match(/^#{1,3} (.*)/) || [, d])[1];
+function sections(file, text, id) { // "## " sections of a .md text; a section with several "### " parts gets them as kids
+  return split(strip(text), '##').map((x, i) => {
+    const subs = split(x, '###');
+    return { id: `${id}/s${i}`, title: heading(x, 'Intro'), file, text: x, section: true, crumb: file,
+      kids: subs.length > 1 ? subs.map((y, j) => ({ id: `${id}/s${i}/${j}`, title: heading(y, 'Intro'), file, text: y, section: true, crumb: `${file} › ${heading(y, 'Intro')}` })) : [] };
+  });
+}
+function zoomUi() {
+  $('#zoom').style.display = levels.length > 1 ? 'flex' : 'none';
+  $('#zl').textContent = levels[z]; $('#zo').disabled = z <= 0; $('#zi').disabled = z >= levels.length - 1;
+}
+async function zoom(dz) {
+  const nz = Math.max(0, Math.min(z + dz, levels.length - 1));
+  if (editing || nz === z) return;
+  const id = steps[cur] && steps[cur].id; // keep the place: same step, its first child, or its parent
+  z = nz; sig = ''; await load();
+  const i = steps.findIndex(x => id && (x.id === id || x.id.startsWith(id + '/') || id.startsWith(x.id + '/')));
+  go(i < 0 ? 0 : i);
+}
 
 async function render() {
   const s = steps[cur];
   if (!s) return;
   $('#list').innerHTML = steps.map((x, i) => `<li class="${i === cur ? 'on' : ''}" data-i="${i}">${esc(x.title)}</li>`).join('');
-  $('#head').textContent = `${cur + 1}/${steps.length} · ${s.sha ? 'commit ' + s.sha : s.file}`;
+  $('#head').textContent = `${cur + 1}/${steps.length} · ${s.crumb || s.file}`;
   $('#edit').style.display = s.file ? '' : 'none';
-  if (s.sha) { // commit step: show the diff, colored; commits never change, so no re-fetch on polling
-    const r = await fetch('/git/show/' + s.sha, { cache: 'no-store' });
+  zoomUi();
+  if (s.sha) { // git step: a commit (header + all its files), a file (one card) or a hunk (one card)
+    const p = s.kind ? null : await gitShow(s.sha);
     if (steps[cur] !== s) return; // user moved on while the diff loaded
-    const cls = l => /^(\+\+\+|---|diff |index )/.test(l) ? 'meta' : l[0] === '+' ? 'add' : l[0] === '-' ? 'del' : l.startsWith('@@') ? 'hunk' : '';
-    $('#body').innerHTML = '<pre>' + (await r.text()).split('\n').map(l => `<span class="${cls(l)}">${esc(l)}</span>`).join('\n') + '</pre>';
+    $('#body').innerHTML = p ? commitHtml(p) : `<div class="ch"><div class="sub">${esc(s.ctx)}</div></div>` + cardHtml(s.fm, s.hunks);
     return;
   }
   const py = s.file.endsWith('.py');
@@ -141,11 +258,15 @@ $('#n').onchange = e => { // value outside 1..1000 falls back to the server defa
 };
 $('#prev').onclick = () => go(cur - 1);
 $('#next').onclick = () => go(cur + 1);
+$('#zo').onclick = () => zoom(-1);
+$('#zi').onclick = () => zoom(1);
 $('#list').onclick = e => e.target.dataset.i && go(+e.target.dataset.i);
 document.onkeydown = e => {
-  if (editing) return;
+  if (editing || /INPUT|SELECT|TEXTAREA/.test(e.target.tagName)) return;
   if (e.key === 'ArrowLeft') go(cur - 1);
   if (e.key === 'ArrowRight') go(cur + 1);
+  if (e.key === '+' || e.key === '=') zoom(1);
+  if (e.key === '-') zoom(-1);
 };
 
 $('#edit').onclick = () => {

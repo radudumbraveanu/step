@@ -28,7 +28,20 @@ See `README.md` for the commands and `05-usage.md` for the viewer.
 
 ## Commits as steps
 
-`git log` and `git show` are run by `server.py` (no shell) and shown as text, diff lines colored in the page. The viewer loads the diff only for the commit on screen. No commit, checkout or other write from the page.
+`git log` and `git show` are run by `server.py` (no shell). The viewer parses the `git show` text into files and hunks and draws a card per file (header, `+N -N` bar, line numbers, green and red lines). No commit, checkout or other write from the page.
+
+## Zoom
+
+Every source is a tree of nodes, and the zoom level (the `-` and `+` buttons or keys, `z=` in the URL hash) is the depth whose nodes are the steps. A node with no children stays a step at deeper levels. Next and Prev walk all steps of the level, across parents. Zooming keeps the place: the same step, its first child, or its parent (matched by node id).
+
+| Source | Levels |
+|---|---|
+| Commits | Commit, File, Hunk (files and hunks come from `git show`, fetched when first needed, cached by sha) |
+| Single `.md` | Section (`## `), Subsection (`### `) |
+| Folder | File, Section (`## ` of `.md` files) |
+| Other file | File |
+
+The levels are fixed per source, not configurable. Edit works on `.md` sections and files; commit, file and hunk steps are read-only.
 
 ## Requirements
 
@@ -37,7 +50,10 @@ See `README.md` for the commands and `05-usage.md` for the viewer.
 
 ## Not checked
 
-- The Commits view in `viewer.html` (list, diff colors, polling) was not opened in a browser. The `/git/*` endpoints have unit tests.
+- The Commits view and the zoom in `viewer.html` were not opened in a browser (the tree, parsing and zoom position logic were run in node against this repo's commits and `docs/02-architecture.md`).
+- Zooming to Hunk fetches every listed commit's diff at once (up to the commit count); keep the count small on big repos.
+- A `###` or `##` line inside a fenced code block splits a section.
+- The `/git/*` endpoints have unit tests.
 - On Windows, `test_reads_file_inside_folder` fails (the test writes `\r\n`, expects `\n`). It failed before the Commits change.
 
 - `viewer.html` was never opened in a browser. Rendering, Mermaid, polling and the Edit button are untested. Only `server.py` was tested, with curl and the unit tests in `tests/` (the `/run` endpoint, `/tree` and the CLI argument parsing have no unit tests): install into a venv, `step -n` file and `-d` folder creation, `/tree`, `/files`, Host check (403), `-d` without `-n` (error). The browser start (`webbrowser.open`) and Windows were not tested.
