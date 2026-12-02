@@ -6,7 +6,7 @@ generated-by: AI, model claude-sonnet-5-5
 
 > Early, unstable. Expect breaking changes. The name may change.
 
-View a file, or a folder of files, one step at a time like a wizard. Discuss each step with Claude in the terminal; changes are saved back to the real files.
+View a file, or a folder of files, one step at a time like a wizard. A `.md` file is split by `## ` section, a `.java` file by method. Discuss each step with Claude in the terminal; changes are saved back to the real files.
 
 ## Why steps
 
@@ -15,7 +15,7 @@ The idea of this app comes from a few well-known principles of teaching and lear
 | Principle | In `step` |
 |---|---|
 | [Cognitive load](https://en.wikipedia.org/wiki/Cognitive_load): working memory is small, too much at once means nothing is retained | One step on screen at a time. Tables, diagrams and short examples instead of long prose. |
-| [Chunking](https://en.wikipedia.org/wiki/Chunking_%28psychology%29): split material into small units | One `## ` section, or one file in a folder, is one step. |
+| [Chunking](https://en.wikipedia.org/wiki/Chunking_%28psychology%29): split material into small units | One `## ` section, one Java method, or one file in a folder is one step. |
 | [Progressive disclosure](https://en.wikipedia.org/wiki/Progressive_disclosure): show only what is needed now, the rest on request | Prev/Next and the step list. Later steps stay out of sight until you reach them. |
 | [Zone of proximal development](https://en.wikipedia.org/wiki/Zone_of_proximal_development): not too easy, not too hard | You set the pace. Stay on a step, go back, or ask Claude to explain it differently. |
 | [Instructional scaffolding](https://en.wikipedia.org/wiki/Instructional_scaffolding): support while learning, then less | Claude in the terminal answers about the current step (quote its header). Ask for less help as you get comfortable. |
@@ -43,6 +43,7 @@ Without installing: run `python -m step_viewer.server [args]` from this folder.
 ```
 step                    # steps = current directory
 step ~/some/dir         # steps = that directory
+step src/Foo.java       # steps = its folder, opened on Foo.java (one step per method)
 step -c 5               # open on the last 5 commits of the git repo in the current directory
 step -n                 # steps = notes directory ($STEP_NOTES, default ~/notes)
 step -n cache-idea      # new note ~/notes/2026-11-21-cache-idea.md, then open it

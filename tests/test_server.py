@@ -6,6 +6,7 @@
 import datetime
 import http.client
 import http.server
+import json
 import pathlib
 import shutil
 import subprocess
@@ -52,6 +53,8 @@ class ServerGuardTest(unittest.TestCase):
         root = outer / "steps"
         root.mkdir()
         (root / "01.md").write_text("# inside\n", encoding="utf-8")
+        (root / "Foo.java").write_text("class Foo {\n  void a() {}\n}\n", encoding="utf-8")
+        (outer / "Secret.java").write_text("class Secret { void s() {} }\n", encoding="utf-8")
 
         old_root, old_hosts = server.ROOT, set(server.HOSTS)
         server.ROOT = root
@@ -94,6 +97,52 @@ class ServerGuardTest(unittest.TestCase):
         self.assertEqual(self.request("PUT", "/files/../secret.txt", body=b"x")[0], 404)
         self.assertEqual(self.request("PUT", "/files/01.md", body=b"# changed\n"), (200, "saved"))
         self.assertEqual(self.request("GET", "/files/01.md"), (200, "# changed\n"))
+
+    def test_tree_lists_java_files(self):
+        status, body = self.request("GET", "/tree")
+        self.assertEqual(status, 200)
+        self.assertIn("Foo.java", body.split("\n"))
+
+    def test_split_returns_method_steps_of_a_java_file(self):
+        status, body = self.request("GET", "/split/Foo.java")
+        self.assertEqual(status, 200)
+        steps = json.loads(body)
+        self.assertEqual([s["title"] for s in steps], ["Intro", "a()"])
+        self.assertEqual(steps[1], {"title": "a()", "start": 14, "text": "void a() {}"})
+
+    def test_split_refuses_other_files_hosts_and_paths(self):
+        self.assertEqual(self.request("GET", "/split/01.md")[0], 404)
+        self.assertEqual(self.request("GET", "/split/missing.java")[0], 404)
+        self.assertEqual(self.request("GET", "/split/Foo.java", host="evil.example:80")[0], 403)
+        for path in ("/split/../Secret.java", "/split/%2e%2e/Secret.java"):
+            with self.subTest(path=path):
+                status, body = self.request("GET", path)
+                self.assertEqual(status, 404)
+                self.assertNotIn("Secret", body)
+
+    def test_split_of_a_file_that_is_not_utf8_gives_no_steps(self):
+        (server.ROOT / "Bad.java").write_bytes(b"class Bad { void a() {} } \xff")
+        self.assertEqual(self.request("GET", "/split/Bad.java"), (200, "[]"))
+
+
+class LocateTest(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = pathlib.Path(tmp.name).resolve()
+        (self.root / "src").mkdir()
+        (self.root / "src" / "Foo.java").write_text("class Foo {}", encoding="utf-8")
+        (self.root / "src" / "a.bin").write_bytes(b"\x00")
+
+    def test_folder_is_the_served_folder(self):
+        self.assertEqual(server.locate(str(self.root / "src")), (self.root / "src", ""))
+
+    def test_file_serves_its_parent_and_opens_the_file(self):
+        self.assertEqual(server.locate(str(self.root / "src" / "Foo.java")), (self.root / "src", "Foo.java"))
+
+    def test_file_that_cannot_be_viewed_is_an_error(self):
+        with self.assertRaises(ValueError):
+            server.locate(str(self.root / "src" / "a.bin"))
 
     def test_git_endpoints_outside_a_repo_give_404(self):
         self.assertEqual(self.request("GET", "/git/log")[0], 404)
